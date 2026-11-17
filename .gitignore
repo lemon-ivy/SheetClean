@@ -1,0 +1,17 @@
+/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+/sheetclean_output/
+/customers.csv
+/customers_test.csv
+*.log
+*.tmp
+~$*
+.env
+.env.*
+/.streamlit/secrets.toml
+*.pem
+*.key
+*.pfx
+*.p12
