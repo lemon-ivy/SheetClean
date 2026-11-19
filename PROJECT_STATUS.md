@@ -1,5 +1,35 @@
 # SheetClean project status
 
+## V0.6 · Batch summary and full CSV export
+
+- Each completed batch shows total, successful and failed counts and each input file's status. Changing files or cleaning settings clears the batch results.
+- Each successful input has a full cleaned CSV download. The ZIP includes the same CSV bytes alongside the workbook and JSON report. All three exports share the existing case-insensitive filename numbering.
+- The preview table download still uses up to 100 rows. The full CSV uses UTF-8 with BOM and LF record endings. Excel and WPS may infer types when opening CSV files. The workbook export stores text cells explicitly.
+
+### V0.6 verification
+
+- M2 passed 12 tests (11 baseline tests plus batch summary), covering all-success, partial-success and all-failure batches.
+- M3 and regression verification passed 14 tests (11 baseline and 3 additional). Coverage includes distinct downloads for colliding names, mixed CSV/XLSX and empty inputs, settings invalidation, embedded quotes and line breaks, leading zeros, literal formula-like text and byte-identical individual and ZIP CSV downloads.
+- Two synthetic 60,000-row CSVs were processed together. All 120,000 exported data rows were checked in order. The four preview tables each contained 100 data rows.
+
+### V0.6 acceptance on Windows (2026-11-19)
+
+- All 14 tests passed again in the existing project environment, including the two-file, 120,000-row export check.
+- The previous desktop acceptance run confirmed the preview CSV download in Edge and opening the exports in Excel. The preview CSV download failed in the built-in browser. Track this as a browser compatibility observation.
+- WPS Office 12.1.0.29690 opened a full CSV and an XLSX from the same SheetClean run read-only via the WPS Spreadsheets desktop automation interface. The CSV records and XLSX text values also matched the synthetic source before opening. No LibreOffice installation was found in the checked Windows installation records or Start menu.
+
+| Sample value | WPS opening the full CSV | WPS opening the XLSX |
+| --- | --- | --- |
+| `001` | Text, displayed as `001` | Text, displayed as `001` |
+| `=1+1` | Interpreted as a formula, displayed as `2` | Literal text `=1+1` |
+| `中文` | Preserved | Preserved |
+| `他说"你好", OK` | Both quotes and the comma stayed in one cell | Same |
+| `first` and `last` separated by LF | Line break stayed in one cell | Same |
+
+Both sheets contained three rows and six columns. Markers to the right of the multiline field and on the next row stayed in place. Use XLSX when formula-like text must remain literal on opening.
+
+**Acceptance decision.** Batch Summary and Full CSV Export passed within the documented CSV type-inference limits. The built-in browser preview download remains under observation. Branch `v0.6` is awaiting approval to commit against the V0.5 baseline `3ac9d6f`.
+
 ## V0.5 · Windows local release
 
 Implementation and automated verification complete. Browser acceptance on the user's desktop is pending.

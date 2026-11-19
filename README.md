@@ -1,4 +1,4 @@
-# SheetClean V0.5
+# SheetClean V0.6
 
 SheetClean cleans CSV and Excel workbooks on your Windows computer. It can trim spaces from headers and cells, remove identical rows, and export the results with a report. Your source files stay unchanged.
 
@@ -32,9 +32,11 @@ $env:STREAMLIT_SERVER_PORT = '8502'
 
 1. Drag one or more **.csv** or **.xlsx** files into the upload area, or browse for them. Try the included `customers.csv` sample.
 2. Choose whether to trim leading and trailing spaces and remove identical rows. When both options are on, trimming happens first.
-3. Select **Clean files**. The page shows the file being processed and reports any failures by filename.
-4. Open **Preview before and after** to compare the first 100 rows of the original and cleaned tables. The counters and downloads cover the full table.
-5. Download an individual **Excel (.xlsx)** file or **report (.json)**, or select **Download all results (ZIP)**. The ZIP contains the Excel file and report for each successful input. The JSON report records the original, cleaned, and removed row counts.
+3. Select **Clean files**. The batch summary shows the total, successful and failed file counts and lists each file's status. Any errors include the filename and reason.
+4. Open **Preview before and after** to compare up to 100 data rows. Each table's download control exports just that preview.
+5. Select **Download full CSV (.csv)** for all cleaned rows. Each successful file also has an Excel workbook and JSON row-count report. **Download all results (ZIP)** includes all three files for each successful input.
+
+The full CSV uses UTF-8 with a byte order mark, commas and LF record endings. Fields are quoted to preserve commas, quotes and embedded line breaks. Values such as `001` and `=1+1` are written as text exactly as they appear after cleaning. Excel or WPS may interpret those values as numbers or formulas when opening a CSV. For text-sensitive data, use the Excel download or import the CSV with those columns set to text.
 
 XLSX processing reads the first worksheet and exports a new workbook. CSV files should be comma-separated and use UTF-8 or GB18030. Files may be up to 16 MiB each. Successful files in one batch may total up to 32 MiB and 1,100,000 cells, including headers. Each XLSX may expand to up to 64 MiB.
 

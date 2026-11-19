@@ -1,3 +1,4 @@
+import csv
 import io
 import json
 from pathlib import PureWindowsPath
@@ -51,6 +52,10 @@ def process_batch(files, *, trim_spaces, remove_duplicates, on_file=None):
             )
             output = io.BytesIO()
             write_excel(cleaned, output)
+            csv_output = io.BytesIO()
+            # Quote every field so even a lone carriage return survives an LF-delimited export.
+            cleaned.to_csv(csv_output, index=False, encoding="utf-8-sig",
+                           lineterminator="\n", quoting=csv.QUOTE_ALL)
         except pd.errors.EmptyDataError:
             errors.append((name.name, "The CSV is empty. Add a header row and try again."))
         except pd.errors.ParserError:
@@ -73,7 +78,7 @@ def process_batch(files, *, trim_spaces, remove_duplicates, on_file=None):
             used_names.add(unique.casefold())
             results.append((
                 name.name, unique, cleaned.head(PREVIEW_ROWS).copy(), report,
-                output.getvalue(), original.head(PREVIEW_ROWS).copy(),
+                output.getvalue(), original.head(PREVIEW_ROWS).copy(), csv_output.getvalue(),
             ))
     return results, errors
 
@@ -81,8 +86,9 @@ def process_batch(files, *, trim_spaces, remove_duplicates, on_file=None):
 def make_zip(results):
     output = io.BytesIO()
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
-        for _, stem, _, report, excel, _ in results:
+        for _, stem, _, report, excel, _, full_csv in results:
             archive.writestr(f"{stem}_cleaned.xlsx", excel)
+            archive.writestr(f"{stem}_cleaned.csv", full_csv)
             archive.writestr(f"{stem}_report.json", report_json(report))
     return output.getvalue()
 
@@ -102,7 +108,7 @@ def show_preview(label, preview, total_rows):
 
 st.set_page_config(page_title="SheetClean", page_icon="📊", layout="wide")
 st.title("📊 SheetClean")
-st.caption("V0.5 · Clean CSV and Excel files on this computer.")
+st.caption("V0.6 · Clean CSV and Excel files on this computer.")
 st.subheader("1. Choose files")
 
 files = st.file_uploader(
@@ -149,6 +155,11 @@ if st.button("Clean files", type="primary", disabled=not files):
 if "batch_results" in st.session_state:
     results, errors, archive = st.session_state.batch_results
     st.subheader("3. Review and download")
+    st.markdown("#### Batch summary")
+    st.write(f"Total files: {len(results) + len(errors)} · Successful: {len(results)} · Failed: {len(errors)}")
+    status_rows = [{"File": result[0], "Status": "Successful"} for result in results]
+    status_rows.extend({"File": name, "Status": "Failed"} for name, _ in errors)
+    st.table(pd.DataFrame(status_rows, columns=["File", "Status"]), hide_index=True)
     summary = f"Processed {len(results):,} of {len(results) + len(errors):,} files."
     if errors:
         if results:
@@ -165,21 +176,27 @@ if "batch_results" in st.session_state:
             "Download all results (ZIP)", archive, "sheetclean_results.zip",
             "application/zip", type="primary", on_click="ignore",
         )
-        st.caption("The ZIP contains an Excel file and a JSON report for each successful file.")
+        st.caption("The ZIP contains the full CSV, Excel file, and JSON report for each successful file.")
 
-    for index, (name, stem, cleaned, report, excel, original) in enumerate(results):
+    for index, (name, stem, cleaned, report, excel, original, full_csv) in enumerate(results):
         st.subheader(name)
         before, after, duplicates = st.columns(3)
         before.metric("Original rows", report["original_rows"])
         after.metric("Cleaned rows", report["cleaned_rows"])
         duplicates.metric("Duplicates removed", report["duplicates_removed"])
         with st.expander("Preview before and after"):
+            st.caption(f"The CSV download in each preview contains up to {PREVIEW_ROWS} data rows.")
             before_tab, after_tab = st.tabs(["Before cleaning", "After cleaning"])
             with before_tab:
                 show_preview("Original data", original, report["original_rows"])
             with after_tab:
                 show_preview("Cleaned data", cleaned, report["cleaned_rows"])
-        excel_column, report_column = st.columns(2)
+        csv_column, excel_column, report_column = st.columns(3)
+        with csv_column:
+            st.download_button(
+                "Download full CSV (.csv)", full_csv, f"{stem}_cleaned.csv",
+                "text/csv", key=f"csv_{index}", on_click="ignore",
+            )
         with excel_column:
             st.download_button(
                 "Download Excel (.xlsx)", excel, f"{stem}_cleaned.xlsx",

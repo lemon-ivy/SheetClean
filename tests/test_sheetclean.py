@@ -1,3 +1,5 @@
+import codecs
+import csv
 import io
 import json
 import subprocess
@@ -19,7 +21,43 @@ ROOT = Path(__file__).resolve().parents[1]
 CSV = b"id,name\n001, Alice \n001,Alice\n002,=1+1\n"
 
 
+def clean_and_capture_downloads(ui):
+    downloads = {}
+    original_add = MediaFileManager.add
+
+    def capture(manager, data, mimetype, coordinates, file_name=None, **kwargs):
+        if file_name:
+            downloads[file_name] = data
+        return original_add(manager, data, mimetype, coordinates, file_name, **kwargs)
+
+    with patch.object(MediaFileManager, "add", capture):
+        ui.button[0].click().run()
+    return downloads
+
+
 class SheetCleanTests(unittest.TestCase):
+    def test_batch_summary_matches_each_file(self):
+        for successes, failures in ((2, 0), (1, 1), (0, 2)):
+            with self.subTest(successes=successes, failures=failures):
+                ui = AppTest.from_file(str(ROOT / "app.py"), default_timeout=20).run()
+                expected = []
+                for index in range(successes):
+                    name = f"good{index}.csv"
+                    ui.file_uploader[0].upload(name, CSV, "text/csv")
+                    expected.append({"File": name, "Status": "Successful"})
+                for index in range(failures):
+                    name = f"bad{index}.xlsx"
+                    ui.file_uploader[0].upload(name, b"broken")
+                    expected.append({"File": name, "Status": "Failed"})
+                ui.run()
+                ui.button[0].click().run()
+                self.assertFalse(ui.exception)
+                self.assertIn(f"Total files: 2 · Successful: {successes} · Failed: {failures}",
+                              [item.value for item in ui.markdown])
+                self.assertEqual(ui.table[0].value.to_dict("records"), expected)
+                ui.checkbox[0].uncheck().run()
+                self.assertFalse(ui.table)
+
     def test_cleaning_options(self):
         source = read_data(io.BytesIO(CSV), ".csv")
         for trim in (False, True):
@@ -66,20 +104,11 @@ class SheetCleanTests(unittest.TestCase):
         ui.file_uploader[0].upload("bad.xlsx", b"test").upload(
             "customers.csv", CSV, "text/csv"
         ).upload("CUSTOMERS.csv", CSV, "text/csv").run()
-        downloads = {}
-        original_add = MediaFileManager.add
-
-        def capture(manager, data, mimetype, coordinates, file_name=None, **kwargs):
-            if file_name:
-                downloads[file_name] = data
-            return original_add(manager, data, mimetype, coordinates, file_name, **kwargs)
-
-        with patch.object(MediaFileManager, "add", capture):
-            ui.button[0].click().run()
+        downloads = clean_and_capture_downloads(ui)
         self.assertFalse(ui.exception)
         self.assertEqual(len(ui.error), 1)
         self.assertIn("bad.xlsx: Could not open", ui.error[0].value)
-        self.assertEqual(len(ui.get("download_button")), 5)
+        self.assertEqual(len(ui.get("download_button")), 7)
         self.assertIn("Processed 2 of 3 files", ui.warning[0].value)
         self.assertEqual([tab.label for tab in ui.tabs[:2]], ["Before cleaning", "After cleaning"])
         self.assertEqual(ui.dataframe[0].value.iloc[0, 1], " Alice ")
@@ -88,7 +117,10 @@ class SheetCleanTests(unittest.TestCase):
             self.assertEqual(set(archive.namelist()), {
                 "customers_cleaned.xlsx", "customers_report.json",
                 "CUSTOMERS_2_cleaned.xlsx", "CUSTOMERS_2_report.json",
+                "customers_cleaned.csv", "CUSTOMERS_2_cleaned.csv",
             })
+            self.assertEqual(len(archive.namelist()), 6)
+            self.assertEqual(len(downloads), 6)
             for name, data in downloads.items():
                 self.assertEqual(archive.read(name), data.encode() if isinstance(data, str) else data)
             report = json.loads(archive.read("customers_report.json"))
@@ -97,6 +129,58 @@ class SheetCleanTests(unittest.TestCase):
             self.assertEqual(sheet["A2"].value, "001")
             self.assertEqual(sheet["B3"].value, "=1+1")
             self.assertEqual(sheet["B3"].data_type, "s")
+
+    def test_full_csv_preserves_text_and_matches_zip(self):
+        rows = [
+            ["id", "value"], ["001", "=1+1"], ["002", '中文, "quoted"'],
+            ["003", "first\nlast"], ["004", "first\r\nlast"], ["005", "first\rlast"],
+        ]
+        source = io.StringIO(newline="")
+        csv.writer(source).writerows(rows + [rows[-1]])
+        book = Workbook()
+        book.active.append(["id", "value"])
+        book.active.append(["009", "工作表"])
+        workbook = io.BytesIO()
+        book.save(workbook)
+        ui = AppTest.from_file(str(ROOT / "app.py"), default_timeout=20).run()
+        ui.file_uploader[0].upload("names.csv", source.getvalue().encode(), "text/csv").upload(
+            "NAMES.xlsx", workbook.getvalue()
+        ).upload("empty.csv", b"", "text/csv").run()
+        downloads = clean_and_capture_downloads(ui)
+        self.assertFalse(ui.exception)
+        self.assertIn("Processed 2 of 3 files", ui.warning[0].value)
+        self.assertIn("empty.csv", ui.error[0].value)
+        with ZipFile(io.BytesIO(downloads["sheetclean_results.zip"])) as archive:
+            for filename, expected in (("names_cleaned.csv", rows),
+                                       ("NAMES_2_cleaned.csv", [["id", "value"], ["009", "工作表"]])):
+                data = downloads[filename]
+                self.assertEqual(archive.read(filename), data)
+                self.assertTrue(data.startswith(codecs.BOM_UTF8))
+                text = data.decode("utf-8-sig")
+                self.assertEqual(text.splitlines(keepends=True)[0], '"id","value"\n')
+                self.assertEqual(list(csv.reader(io.StringIO(text, newline=""))), expected)
+            self.assertFalse(any(name.startswith("empty") for name in archive.namelist()))
+
+    def test_two_large_csv_downloads_are_complete(self):
+        ui = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120).run()
+        for label in ("first", "second"):
+            records = "".join(f"{i:06},{label}\n" for i in range(60000))
+            ui.file_uploader[0].upload(f"{label}.csv", ("id,label\n" + records).encode(), "text/csv")
+        ui.run()
+        downloads = clean_and_capture_downloads(ui)
+        self.assertFalse(ui.exception)
+        self.assertIn("Processed 2 of 2 files", ui.success[0].value)
+        self.assertEqual([len(frame.value) for frame in ui.dataframe], [100] * 4)
+        with ZipFile(io.BytesIO(downloads["sheetclean_results.zip"])) as archive:
+            for label in ("first", "second"):
+                name = f"{label}_cleaned.csv"
+                data = downloads[name]
+                self.assertEqual(archive.read(name), data)
+                reader = csv.reader(io.StringIO(data.decode("utf-8-sig"), newline=""))
+                self.assertEqual(next(reader), ["id", "label"])
+                for index in range(60000):
+                    self.assertEqual(next(reader), [f"{index:06}", label])
+                self.assertIsNone(next(reader, None))
 
     def test_cli_refuses_to_overwrite(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -167,6 +251,7 @@ class SheetCleanTests(unittest.TestCase):
                     self.assertEqual(set(archive.namelist()), {
                         "first_cleaned.xlsx", "first_report.json",
                         "short_cleaned.xlsx", "short_report.json",
+                        "first_cleaned.csv", "short_cleaned.csv",
                     })
 
 
